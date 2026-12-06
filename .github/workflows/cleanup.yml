@@ -1,40 +1,18 @@
 name: Remove invitations after the wedding
 
-# Runs every day at 00:30 Dubai time (20:30 UTC). An invitation is removed on its
-# "deleteAfter" date, which is the day after the wedding (see i/<name>/meta.json).
+# Runs every day at 00:30 Dubai time (20:30 UTC). It asks the save service to remove
+# every invitation whose "deleteAfter" date (the day after the wedding) has arrived:
+# its folder here and its Netlify site.
 on:
   schedule:
     - cron: "30 20 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   clean:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Delete expired invitations
+      - name: Remove past invitations
         run: |
-          today=$(TZ=Asia/Dubai date +%F)
-          echo "Today (Dubai): $today"
-          removed=""
-          for meta in i/*/meta.json; do
-            [ -f "$meta" ] || continue
-            due=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('deleteAfter',''))" "$meta")
-            dir=$(dirname "$meta")
-            if [ -n "$due" ] && [ ! "$today" \< "$due" ]; then
-              echo "Removing $dir (deleteAfter $due)"
-              git rm -rq "$dir"
-              removed="$removed ${dir#i/}"
-            fi
-          done
-          if [ -n "$removed" ]; then
-            git config user.name "invitation-cleaner"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Remove past invitations:$removed"
-            git push
-          else
-            echo "Nothing to remove today."
-          fi
+          curl -sS -X POST "https://kfgywpfnagtbdedlsfcu.supabase.co/functions/v1/publish-invite" \
+            -H "Content-Type: application/json" -d '{"action":"cleanup"}'

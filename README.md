@@ -1,12 +1,12 @@
 # Wedding Invitation Generator
 
-Live generator: **https://munawarka07.github.io/Wedding-Invitation/**
+Live generator: **https://munawar.in/Wedding-Invitation/**
 
 ## How it works
 1. Share the generator link and an **access code** with the couple.
 2. They fill in their details, pick one of 15 designs, add and trim a song, and tap **Publish invitation**.
 3. The invitation is saved here as `i/<link-name>/` and goes live at
-   `https://munawarka07.github.io/Wedding-Invitation/i/<link-name>/` within about a minute.
+   `https://munawar.in/Wedding-Invitation/i/<link-name>/` within about a minute.
 4. They share it on WhatsApp straight from the generator, with a caption and optional personal "Dear …" links.
 5. The day after the wedding date, the daily workflow (`.github/workflows/cleanup.yml`) deletes the folder.
 

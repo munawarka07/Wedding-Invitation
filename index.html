@@ -539,7 +539,7 @@ $('#dlBtn').onclick=async()=>{ stopAll(); lastHTML=buildInvite({locked:true});
 
 /* ---------- publish to GitHub + share ---------- */
 const FN='https://kfgywpfnagtbdedlsfcu.supabase.co/functions/v1/publish-invite';
-const SITE='https://munawarka07.github.io/Wedding-Invitation/';
+const SITE='https://munawar.in/Wedding-Invitation/';
 const lsGet=(k,d)=>{ try{ return JSON.parse(localStorage.getItem(k))??d; }catch(e){ return d; } };
 const lsSet=(k,v)=>{ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} };
 function slugify(s){ return String(s||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60); }

@@ -8,7 +8,7 @@
 //   ACCESS_CODE   the code you give to people who may publish                       (required)
 //   GITHUB_REPO   owner/name, default munawarka07/Wedding-Invitation
 //   GITHUB_BRANCH default main
-//   PAGES_BASE    default https://munawarka07.github.io/Wedding-Invitation/
+//   PAGES_BASE    default https://munawar.in/Wedding-Invitation/
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 
 const CORS = {
@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
   const TOKEN = env("GITHUB_TOKEN"), CODE = env("ACCESS_CODE");
   const REPO = env("GITHUB_REPO", "munawarka07/Wedding-Invitation");
   const BRANCH = env("GITHUB_BRANCH", "main");
-  const BASE = env("PAGES_BASE", "https://munawarka07.github.io/Wedding-Invitation/");
+  const BASE = env("PAGES_BASE", "https://munawar.in/Wedding-Invitation/");
   if (!TOKEN || !CODE) return json({ error: "The publishing service isn't set up yet (missing GitHub key or access code)." }, 503);
 
   let body: any;

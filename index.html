@@ -165,7 +165,7 @@ textarea.pi{resize:vertical;line-height:1.5}
 <div class="modal" id="pubModal"><div class="sheet">
   <div id="pubForm">
     <h2>Publish your invitation</h2>
-    <p style="font-size:14px;color:var(--mute);margin-top:4px">It goes online as a link you can share. It's removed automatically the day after the wedding.</p>
+    <p style="font-size:14px;color:var(--mute);margin-top:4px">It goes online as your own link, like <b>aisha-yusuf-2027.netlify.app</b>. It's removed automatically the day after the wedding.</p>
     <label class="pl">Access code</label>
     <input class="pi" id="pubCode" type="text" autocomplete="off" placeholder="The code you were given">
     <label class="pl">Link name</label>
@@ -215,7 +215,7 @@ textarea.pi{resize:vertical;line-height:1.5}
 (function(){
 const $=s=>document.querySelector(s);
 const TPL=new TextDecoder().decode(Uint8Array.from(atob($('#tpl').textContent.trim()),c=>c.charCodeAt(0)));
-const SAMPLE={"bride": "Rinsha", "groom": "Sabith", "brideFull": "Rinsha", "groomFull": "Sabith Abdul Rahman", "brideParents": "Daughter of Razak & Shajitha Razak", "groomParents": "Son of Abdul Salam (Salem Babu) & Hajara (Saira)", "brideHome": "Keelath Valappil (H)\nChazhiyattiri P.O., Mathuppully", "groomHome": "Vakkayil House\nPunnayoorkulam P.O., Vaddakekad", "invitation": "With the blessings of Allah ﷻ and the duas of our families, we joyfully invite you to celebrate our wedding and share in the beginning of our new journey", "dateLine": "26 · 01 · 2027", "city": "Vaddakekad, Kerala", "countdownDate": "2027-01-26T11:00", "timezone": "+05:30", "eventHours": "5", "event1Show": true, "event1Arabic": "حفل الزفاف", "event1Title": "Wedding Celebration", "event1Date": "Tuesday, 26 January 2027", "event1Time": "11:00 AM – 4:00 PM", "event1Venue": "TMK Regency", "event1Address": "Vaddakekad, Kerala", "event1Map": "https://maps.app.goo.gl/T3JAkLPcxJG2aVrPA?g_st=ic", "event2Show": false, "event2Arabic": "وليمة", "event2Title": "Walima Reception", "event2Date": "", "event2Time": "", "event2Venue": "", "event2Address": "", "event2Map": "", "dressCode": "", "rsvpBy": "", "rsvpWhatsApp": "", "rsvpDisplay": "", "closing": "Your presence and prayers will make this special occasion even more meaningful to us", "photo": "", "shareUrl": "", "hijriDate": "", "song": "", "songTitle": "", "songLoop": "forever", "theme": "ivory", "showIslamic": true, "heroLabel": "The wedding of", "clips": [], "songBlend": "1", "model": "", "scratch": false};
+const SAMPLE=null;
 //@SHARED-START
 const DEFAULTS = { theme:'ivory', model:'', showIslamic:true, scratch:false, heroLabel:'The wedding of', songLoop:'forever', songBlend:'1', clips:[] };
 const BLANK = { theme:'ivory', model:'', showIslamic:true, scratch:false, heroLabel:'The wedding of',
@@ -255,7 +255,13 @@ const THEMES = {
 };
 
 
-let D=normalize(SAMPLE);
+const EMPTY=Object.assign({},BLANK,{bride:'',groom:'',brideFull:'',groomFull:'',brideParents:'',groomParents:'',brideHome:'',groomHome:'',city:''});
+const PH={bride:'e.g. Aisha',groom:'e.g. Yusuf',brideFull:'e.g. Aisha Rahman',groomFull:'e.g. Yusuf Ali',brideParents:'e.g. Daughter of Mr. Rahman & Mrs. Fathima',groomParents:'e.g. Son of Mr. Ali & Mrs. Zainab',
+  brideHome:'House name\nPost office, Place',groomHome:'House name\nPost office, Place',city:'e.g. Kochi, Kerala',dateLine:'e.g. 14 · 02 · 2027',
+  event1Date:'e.g. Sunday, 14 February 2027',event1Time:'e.g. 11:00 AM – 4:00 PM',event1Venue:'e.g. Grand Convention Centre',event1Address:'e.g. Kochi, Kerala',event1Map:'Paste the Google Maps link',
+  event2Date:'e.g. Monday, 15 February 2027',event2Time:'e.g. 7:30 PM onwards',event2Venue:'e.g. Hotel Ballroom',event2Address:'e.g. Kochi, Kerala',event2Map:'Paste the Google Maps link',
+  rsvpWhatsApp:'e.g. 971501234567',rsvpDisplay:'e.g. +971 50 123 4567',rsvpBy:'e.g. 1 February 2027',dressCode:'e.g. Formal · Modest attire',hijriDate:'Leave empty to calculate',songTitle:'e.g. Our wedding nasheed'};
+let D=normalize(EMPTY);
 
 /* ---------- helpers the shared editor code expects ---------- */
 function toast(t){ const el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),2600); }
@@ -370,7 +376,7 @@ function buildForm(){
         fs.append(i,document.createElement('br'),prev,rm); sync(); return; }
       const i=document.createElement(type==='area'?'textarea':'input');
       if(type!=='area') i.type= type==='datetime'?'datetime-local':'text';
-      i.value=D[k]??''; i.oninput=()=>{D[k]=i.value;changed();}; fs.appendChild(i);
+      i.value=D[k]??''; i.placeholder=PH[k]||''; i.oninput=()=>{D[k]=i.value;changed();}; fs.appendChild(i);
     });
     f.appendChild(fs);
   });
@@ -493,11 +499,11 @@ function shrink(file){ return new Promise((res,rej)=>{ const img=new Image(), u=
     c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg',.82)); }; img.onerror=rej; img.src=u; }); }
 
 /* ---------- live preview ---------- */
-function buildInvite(extra){ const json=JSON.stringify(Object.assign({},D,extra),null,2).replace(/</g,'\\u003c'); return TPL.replace('__DATA__',()=>json); }
+function buildInvite(extra){ const o=Object.assign({},D,extra); if(o.preview){ o.bride=o.bride||'Bride'; o.groom=o.groom||'Groom'; } const json=JSON.stringify(o,null,2).replace(/</g,'\\u003c'); return TPL.replace('__DATA__',()=>json); }
 let pvReady=false, pvT;
 function loadPreview(){ pvReady=false; songDirty=false; $('#pv').srcdoc=buildInvite({preview:true,locked:true}); }
 function post(extra){ const w=$('#pv').contentWindow; if(!w||!pvReady) return;
-  const data=Object.assign({},D,{preview:true,locked:true}); if(!songDirty) data.song='';
+  const data=Object.assign({},D,{preview:true,locked:true}); data.bride=data.bride||'Bride'; data.groom=data.groom||'Groom'; if(!songDirty) data.song='';
   w.postMessage(Object.assign({type:'invite-preview',data,songChanged:songDirty},extra||{}),'*'); songDirty=false; }
 function queuePreview(){ clearTimeout(pvT); pvT=setTimeout(()=>post(),250); }
 addEventListener('message',e=>{ if(e.data&&e.data.type==='invite-ready'){ pvReady=true; } });
@@ -516,7 +522,7 @@ async function loadDraft(){ try{ const s=await idb('readonly',st=>st.get('draft'
 /* ---------- new / open ---------- */
 let newArm=0;
 $('#newBtn').onclick=()=>{ const b=$('#newBtn'); if(Date.now()-newArm>3000){ newArm=Date.now(); b.textContent='Tap again to clear'; setTimeout(()=>b.textContent='New',3000); return; }
-  D=normalize(Object.assign({},BLANK,{theme:D.theme})); songChanged(); SEL=0; b.textContent='New'; buildForm(); loadPreview(); saveDraft(); toast('Blank invitation ready'); scrollTo(0,0); };
+  D=normalize(Object.assign({},EMPTY,{theme:D.theme})); songChanged(); SEL=0; b.textContent='New'; buildForm(); loadPreview(); saveDraft(); toast('Blank invitation ready'); scrollTo(0,0); };
 $('#openBtn').onclick=()=>$('#openFile').click();
 $('#openFile').onchange=()=>{ const f=$('#openFile').files[0]; if(!f) return; const r=new FileReader();
   r.onload=()=>{ const m=/<script id="invite-data" type="application\/json">([\s\S]*?)<\/script>/.exec(r.result);
@@ -546,7 +552,7 @@ function slugify(s){ return String(s||'').toLowerCase().normalize('NFKD').replac
 function defaultSlug(){ const p=/^(\d{4})-(\d{2})/.exec(D.countdownDate||''); return slugify((D.bride||'')+'-'+(D.groom||'')+(p?'-'+p[1]:'')) || 'our-wedding'; }
 function keyFor(slug){ const k=lsGet('inv-keys',{}); if(!k[slug]){ const a=new Uint8Array(18); crypto.getRandomValues(a); k[slug]=[...a].map(x=>x.toString(16).padStart(2,'0')).join(''); lsSet('inv-keys',k); } return k[slug]; }
 function showPane(id){ ['pubForm','pubWork','pubDone'].forEach(p=>$('#'+p).style.display=p===id?'':'none'); }
-function updUrl(){ const v=slugify($('#pubSlug').value)||'…'; $('#pubUrl').textContent=SITE+'i/'+v+'/'; }
+function updUrl(){ const v=slugify($('#pubSlug').value)||'…'; $('#pubUrl').textContent='Your link: https://'+v+'.netlify.app'; }
 $('#pubSlug').oninput=updUrl;
 $('#genBtn').onclick=()=>{ stopAll(); $('#pubErr').textContent='';
   $('#pubCode').value=lsGet('inv-code','')||''; $('#pubSlug').value=D.pubSlug||defaultSlug(); updUrl(); showPane(D.pubUrl?'pubForm':'pubForm');
@@ -558,6 +564,8 @@ function step(i,state){ const li=$('#pubSteps').children[i]; if(!li) return; li.
 async function callFn(body){ const r=await fetch(FN,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); let j={}; try{ j=await r.json(); }catch(e){} return {status:r.status,j}; }
 $('#pubGo').onclick=async()=>{
   const code=$('#pubCode').value.trim(), slug=slugify($('#pubSlug').value);
+  if(!D.bride||!D.groom){ $('#pubErr').textContent='Please fill in the bride\'s and groom\'s names first.'; return; }
+  if(!D.countdownDate){ $('#pubErr').textContent='Please add the wedding date & time first (under Date & place).'; return; }
   if(!code){ $('#pubErr').textContent='Please enter the access code.'; return; }
   if(slug.length<3){ $('#pubErr').textContent='Please choose a link name (at least 3 letters).'; return; }
   let song='', songType='', keepSong=false;
@@ -565,7 +573,7 @@ $('#pubGo').onclick=async()=>{
   else if(D.song && !/^https?:/.test(D.song)) keepSong=true;
   lsSet('inv-code',code);
   showPane('pubWork'); $('#pubTitle').textContent='Publishing…';
-  steps(['Checking your access code','Saving the invitation'+(song?' and song':'')+' to GitHub','Waiting for the link to go live (about a minute)']);
+  steps(['Checking your access code','Uploading the invitation'+(song?' and song':''),'Making your link live']);
   step(0,'on');
   try{
     const ck=await callFn({action:'check',code,slug,editKey:keyFor(slug)});
@@ -578,7 +586,7 @@ $('#pubGo').onclick=async()=>{
     if(pr.status!==200) throw new Error(pr.j.message||pr.j.error||('Service error '+pr.status));
     step(1,'ok'); step(2,'on');
     D.pubUrl=pr.j.url; D.pubSlug=slug; D.pubDelete=pr.j.deleteAfter; if(!D.shareUrl) D.shareUrl=pr.j.url; saveDraft();
-    const live=await waitLive(pr.j.url); step(2,live?'ok':'ok');
+    const live=pr.j.live?true:await waitLive(pr.j.url); step(2,'ok');
     setTimeout(()=>showDone(live),500);
   }catch(e){
     const msg=String(e&&e.message||e); [...$('#pubSteps').children].forEach((li,i)=>{ if(li.className==='on') step(i,'bad'); });

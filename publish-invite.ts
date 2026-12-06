@@ -9,7 +9,8 @@
 //   GITHUB_REPO   owner/name, default munawarka07/Wedding-Invitation
 //   GITHUB_BRANCH default main
 //   PAGES_BASE    default https://munawar.in/Wedding-Invitation/
-import { encodeBase64 } from "jsr:@std/encoding@1/base64";
+//   NETLIFY_TOKEN Netlify personal access token: each invitation also becomes <link-name>.netlify.app
+import { encodeBase64, decodeBase64 } from "jsr:@std/encoding@1/base64";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -25,6 +26,13 @@ const SONG_TYPES: Record<string, string> = {
   "audio/ogg": "ogg", "audio/wav": "wav", "audio/x-wav": "wav", "audio/webm": "webm", "audio/flac": "flac",
 };
 
+async function sha1(b: Uint8Array) {
+  const d = await crypto.subtle.digest("SHA-1", b);
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+async function netlify(token: string, path: string, init: RequestInit = {}) {
+  return await fetch("https://api.netlify.com/api/v1" + path, { ...init, headers: { Authorization: "Bearer " + token, ...(init.headers || {}) } });
+}
 async function sha256(s: string) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -34,7 +42,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
 
-  const TOKEN = env("GITHUB_TOKEN"), CODE = env("ACCESS_CODE");
+  const TOKEN = env("GITHUB_TOKEN"), CODE = env("ACCESS_CODE"), NTOKEN = env("NETLIFY_TOKEN");
   const REPO = env("GITHUB_REPO", "munawarka07/Wedding-Invitation");
   const BRANCH = env("GITHUB_BRANCH", "main");
   const BASE = env("PAGES_BASE", "https://munawar.in/Wedding-Invitation/");
@@ -43,6 +51,37 @@ Deno.serve(async (req) => {
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
   const { code, action = "publish", slug, editKey, data, song, songType, keepSong } = body || {};
+
+  const ghx = (path: string, init: RequestInit = {}, raw = false) => fetch("https://api.github.com" + path, {
+    ...init, headers: { Authorization: "Bearer " + TOKEN, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "wedding-invitation-publisher", ...(init.body ? { "Content-Type": "application/json" } : {}) } });
+
+  // ----- daily clean-up: removes only invitations whose date has passed (safe for anyone to trigger) -----
+  if (action === "cleanup") {
+    const today = new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 10); // Dubai date
+    const lr = await ghx(`/repos/${REPO}/contents/i?ref=${BRANCH}`);
+    if (!lr.ok) return json({ ok: true, removed: [] });
+    const dirs = (await lr.json()).filter((f: any) => f.type === "dir").map((f: any) => f.path);
+    const del: any[] = [], removed: string[] = [];
+    for (const d of dirs) {
+      const mr = await ghx(`/repos/${REPO}/contents/${d}/meta.json?ref=${BRANCH}`, {}, true);
+      if (!mr.ok) continue;
+      const meta = await mr.json().catch(() => null);
+      if (!meta?.deleteAfter || today < meta.deleteAfter) continue;
+      if (NTOKEN && meta.netlifySite) await netlify(NTOKEN, `/sites/${meta.netlifySite}`, { method: "DELETE" }).catch(() => null);
+      const fr = await ghx(`/repos/${REPO}/contents/${d}?ref=${BRANCH}`);
+      if (fr.ok) for (const f of await fr.json()) del.push({ path: f.path, mode: "100644", type: "blob", sha: null });
+      removed.push(d.replace(/^i\//, ""));
+    }
+    if (del.length) {
+      const head = (await (await ghx(`/repos/${REPO}/git/ref/heads/${BRANCH}`)).json()).object.sha;
+      const baseTree = (await (await ghx(`/repos/${REPO}/git/commits/${head}`)).json()).tree.sha;
+      const t = await (await ghx(`/repos/${REPO}/git/trees`, { method: "POST", body: JSON.stringify({ base_tree: baseTree, tree: del }) })).json();
+      const c = await (await ghx(`/repos/${REPO}/git/commits`, { method: "POST", body: JSON.stringify({ message: "Remove past invitations: " + removed.join(", "), tree: t.sha, parents: [head] }) })).json();
+      await ghx(`/repos/${REPO}/git/refs/heads/${BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: c.sha }) });
+    }
+    return json({ ok: true, today, removed });
+  }
 
   if (typeof code !== "string" || code.trim() !== CODE) return json({ error: "That access code isn't right." }, 401);
   if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]{2,60}$/.test(slug))
@@ -63,6 +102,27 @@ Deno.serve(async (req) => {
     return r;
   };
 
+  // ----- host the generator itself on Netlify (owner only) -----
+  if (action === "site") {
+    if (!NTOKEN) return json({ error: "No Netlify key yet" }, 503);
+    const name = String(body.name || slug);
+    const fr = await ghx(`/repos/${REPO}/contents/index.html?ref=${BRANCH}`, {}, true);
+    if (!fr.ok) return json({ error: "Generator file missing" }, 500);
+    const bytes = new TextEncoder().encode(await fr.text());
+    let siteId = "";
+    const ex = await netlify(NTOKEN, `/sites/${name}.netlify.app`);
+    if (ex.ok) siteId = (await ex.json()).id;
+    else {
+      const cr = await netlify(NTOKEN, "/sites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!cr.ok) return json({ error: "taken", status: cr.status }, 409);
+      siteId = (await cr.json()).id;
+    }
+    const h = await sha1(bytes);
+    const dep = await (await netlify(NTOKEN, `/sites/${siteId}/deploys`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files: { "/index.html": h } }) })).json();
+    if ((dep.required || []).length) await netlify(NTOKEN, `/deploys/${dep.id}/files/index.html`, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: bytes });
+    return json({ ok: true, url: `https://${name}.netlify.app/` });
+  }
+
   const dir = `i/${slug}`;
   const keyHash = await sha256(editKey);
 
@@ -79,13 +139,14 @@ Deno.serve(async (req) => {
     return json({ error: "GitHub didn't answer (" + mr.status + "). Check the GitHub key." }, 502);
   }
 
-  if (action === "check") return json({ ok: true, available: !existing, mine: !!existing, url: BASE + dir + "/" });
+  if (action === "check") return json({ ok: true, available: !existing, mine: !!existing, url: NTOKEN ? `https://${slug}.netlify.app/` : BASE + dir + "/" });
 
   // ----- remove (only the creator) -----
   const tree: any[] = [];
   if (action === "delete") {
     if (!existing) return json({ error: "Nothing to delete" }, 404);
     existingFiles.forEach((p) => tree.push({ path: p, mode: "100644", type: "blob", sha: null }));
+    if (NTOKEN && existing.netlifySite) await netlify(NTOKEN, `/sites/${existing.netlifySite}`, { method: "DELETE" }).catch(() => null);
   } else {
     // ----- publish -----
     if (!data || typeof data !== "object" || Array.isArray(data)) return json({ error: "Missing invitation details" }, 400);
@@ -123,6 +184,40 @@ Deno.serve(async (req) => {
     if (!hb.ok) return json({ error: "Couldn't save the invitation (" + hb.status + ")." }, 502);
     tree.push({ path: `${dir}/index.html`, mode: "100644", type: "blob", sha: (await hb.json()).sha });
 
+    // ---- Netlify: <link-name>.netlify.app ----
+    let netlifySite = existing?.netlifySite || "", netlifyUrl = "", netlifySongSha = existing?.netlifySongSha || "";
+    if (NTOKEN) {
+      if (!netlifySite) {
+        const cr = await netlify(NTOKEN, "/sites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: slug }) });
+        if (cr.status === 422) return json({ error: "taken", message: `The link ${slug}.netlify.app is already taken. Please try a slightly different name.` }, 409);
+        if (!cr.ok) return json({ error: "Netlify didn't accept the site (" + cr.status + ")." }, 502);
+        netlifySite = (await cr.json()).id;
+      }
+      const htmlBytes = new TextEncoder().encode(html);
+      const files: Record<string, string> = { "/index.html": await sha1(htmlBytes) };
+      const bodies: Record<string, Uint8Array> = {}; bodies[files["/index.html"]] = htmlBytes;
+      let songBytes: Uint8Array | null = null;
+      if (typeof song === "string" && song.length) { songBytes = decodeBase64(song.replace(/\s/g, "")); netlifySongSha = await sha1(songBytes); }
+      if (clean.song && netlifySongSha) { files["/" + clean.song] = netlifySongSha; if (songBytes) bodies[netlifySongSha] = songBytes; }
+      if (!clean.song) netlifySongSha = "";
+      const dr = await netlify(NTOKEN, `/sites/${netlifySite}/deploys`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) });
+      if (!dr.ok) return json({ error: "Netlify deploy failed (" + dr.status + ")." }, 502);
+      const dep = await dr.json();
+      const shaToPath: Record<string, string> = {}; for (const [p, h] of Object.entries(files)) shaToPath[h] = p;
+      for (const h of dep.required || []) {
+        const body = bodies[h]; if (!body) return json({ error: "Please add the song again, then publish." }, 400);
+        const ur = await netlify(NTOKEN, `/deploys/${dep.id}/files${shaToPath[h]}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body });
+        if (!ur.ok) return json({ error: "Netlify upload failed (" + ur.status + ")." }, 502);
+      }
+      for (let i = 0; i < 20; i++) {
+        const st = await (await netlify(NTOKEN, `/deploys/${dep.id}`)).json();
+        if (st.state === "ready") break;
+        if (st.state === "error") return json({ error: "Netlify couldn't publish the site." }, 502);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      netlifyUrl = `https://${slug}.netlify.app/`;
+    }
+
     // delete the day after the wedding (or after 120 days if no date)
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(clean.countdownDate || ""));
     let wedding = "", deleteAfter = "";
@@ -132,7 +227,7 @@ Deno.serve(async (req) => {
     const meta = {
       slug, names: `${clean.bride || ""} & ${clean.groom || ""}`, weddingDate: wedding, deleteAfter,
       created: existing?.created || new Date().toISOString(), updated: new Date().toISOString(),
-      song: clean.song || "", keyHash,
+      song: clean.song || "", keyHash, netlifySite, netlifySongSha, url: netlifyUrl || `${BASE}${dir}/`,
     };
     tree.push({ path: `${dir}/meta.json`, mode: "100644", type: "blob", content: JSON.stringify(meta, null, 2) + "\n" });
   }
@@ -153,7 +248,8 @@ Deno.serve(async (req) => {
     if (up.ok) {
       if (action === "delete") return json({ ok: true, deleted: true });
       const m = tree.find((t) => t.path.endsWith("meta.json"));
-      return json({ ok: true, url: `${BASE}${dir}/`, deleteAfter: JSON.parse(m.content).deleteAfter, updated: !!existing });
+      const mm = JSON.parse(m.content);
+      return json({ ok: true, url: mm.url, live: !!mm.netlifySite, deleteAfter: mm.deleteAfter, updated: !!existing });
     }
   }
   return json({ error: "GitHub was busy, please try again." }, 503);

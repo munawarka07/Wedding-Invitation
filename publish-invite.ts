@@ -1,15 +1,12 @@
-// Saves a wedding invitation into the GitHub repo as  i/<link-name>/
-//   index.html  – the invitation, built from invite-template.html + the couple's details
-//   song.<ext>  – the song (optional)
-//   meta.json   – when to delete it, and a hash of the creator's edit key
+// Saves a wedding invitation into the GitHub repo as  i/<link-name>/  and publishes it as <link-name>.netlify.app
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   GITHUB_TOKEN  fine-grained token with "Contents: Read and write" on the repo   (required)
 //   ACCESS_CODE   the code you give to people who may publish                       (required)
+//   NETLIFY_TOKEN Netlify personal access token (for <link-name>.netlify.app links)
 //   GITHUB_REPO   owner/name, default munawarka07/Wedding-Invitation
 //   GITHUB_BRANCH default main
-//   PAGES_BASE    default https://munawar.in/Wedding-Invitation/
-//   NETLIFY_TOKEN Netlify personal access token: each invitation also becomes <link-name>.netlify.app
+//   PAGES_BASE    default https://munawar.in/Wedding-Invitation/  (only used when there is no Netlify key)
 import { encodeBase64, decodeBase64 } from "jsr:@std/encoding@1/base64";
 
 const CORS = {
@@ -50,7 +47,7 @@ Deno.serve(async (req) => {
 
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
-  const { code, action = "publish", slug, editKey, data, song, songType, keepSong } = body || {};
+  const { code, action = "publish", slug, editKey, data, song, songType, keepSong, ogImage } = body || {};
 
   const ghx = (path: string, init: RequestInit = {}, raw = false) => fetch("https://api.github.com" + path, {
     ...init, headers: { Authorization: "Bearer " + TOKEN, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
@@ -88,21 +85,9 @@ Deno.serve(async (req) => {
     return json({ error: "The link name can only use small letters, numbers and dashes (3–60 characters)." }, 400);
   if (typeof editKey !== "string" || editKey.length < 16) return json({ error: "Missing edit key" }, 400);
 
-  const gh = async (path: string, init: RequestInit = {}, raw = false) => {
-    const r = await fetch("https://api.github.com" + path, {
-      ...init,
-      headers: {
-        Authorization: "Bearer " + TOKEN,
-        Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "wedding-invitation-publisher",
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-      },
-    });
-    return r;
-  };
+  const gh = ghx;
 
-  // ----- host the generator itself on Netlify (owner only) -----
+  // ----- host the generator itself on Netlify (needs the access code) -----
   if (action === "site") {
     if (!NTOKEN) return json({ error: "No Netlify key yet" }, 503);
     const name = String(body.name || slug);
@@ -179,13 +164,41 @@ Deno.serve(async (req) => {
     const tr = await gh(`/repos/${REPO}/contents/invite-template.html?ref=${BRANCH}`, {}, true);
     if (!tr.ok) return json({ error: "The invitation template is missing from the repo." }, 500);
     const tpl = await tr.text();
-    const html = tpl.replace("__DATA__", () => JSON.stringify(clean, null, 2).replace(/</g, "\\u003c"));
+    let html = tpl.replace("__DATA__", () => JSON.stringify(clean, null, 2).replace(/</g, "\\u003c"));
+
+    // WhatsApp / social link preview: title, description and the monogram picture
+    const siteUrl = NTOKEN ? `https://${slug}.netlify.app/` : `${BASE}${dir}/`;
+    let ogBytes: Uint8Array | null = null;
+    if (typeof ogImage === "string" && ogImage.length > 100 && ogImage.length < 2_000_000 && /^[A-Za-z0-9+/=\s]+$/.test(ogImage.slice(0, 500)))
+      ogBytes = decodeBase64(ogImage.replace(/\s/g, ""));
+    const hasOg = !!ogBytes || !!(existing?.ogImage && existingFiles.includes(`${dir}/preview.jpg`));
+    const att = (v: string) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    const ogTitle = `${clean.bride || ""} & ${clean.groom || ""} Wedding`;
+    const ogDesc = `You are cordially invited to the wedding of ${clean.bride || ""} & ${clean.groom || ""}` + (clean.event1Date ? ` · ${clean.event1Date}` : "");
+    const ogTags = `<title>${att(ogTitle)}</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wedding Invitation">
+<meta property="og:title" content="${att(ogTitle)}">
+<meta property="og:description" content="${att(ogDesc)}">
+<meta property="og:url" content="${att(siteUrl)}">` + (hasOg ? `
+<meta property="og:image" content="${att(siteUrl)}preview.jpg?v=${Date.now()}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="1200">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${att(siteUrl)}preview.jpg">` : "");
+    html = html.replace("<title>Wedding Invitation</title>", () => ogTags)
+               .replace('<meta name="description" content="You are warmly invited to our wedding.">', () => `<meta name="description" content="${att(ogDesc)}">`);
+    if (ogBytes) {
+      const ob = await gh(`/repos/${REPO}/git/blobs`, { method: "POST", body: JSON.stringify({ content: encodeBase64(ogBytes), encoding: "base64" }) });
+      if (ob.ok) tree.push({ path: `${dir}/preview.jpg`, mode: "100644", type: "blob", sha: (await ob.json()).sha });
+    }
     const hb = await gh(`/repos/${REPO}/git/blobs`, { method: "POST", body: JSON.stringify({ content: encodeBase64(new TextEncoder().encode(html)), encoding: "base64" }) });
     if (!hb.ok) return json({ error: "Couldn't save the invitation (" + hb.status + ")." }, 502);
     tree.push({ path: `${dir}/index.html`, mode: "100644", type: "blob", sha: (await hb.json()).sha });
 
     // ---- Netlify: <link-name>.netlify.app ----
-    let netlifySite = existing?.netlifySite || "", netlifyUrl = "", netlifySongSha = existing?.netlifySongSha || "";
+    let netlifySite = existing?.netlifySite || "", netlifyUrl = "", netlifySongSha = existing?.netlifySongSha || "", netlifyOgSha = existing?.netlifyOgSha || "";
     if (NTOKEN) {
       if (!netlifySite) {
         const cr = await netlify(NTOKEN, "/sites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: slug }) });
@@ -200,13 +213,15 @@ Deno.serve(async (req) => {
       if (typeof song === "string" && song.length) { songBytes = decodeBase64(song.replace(/\s/g, "")); netlifySongSha = await sha1(songBytes); }
       if (clean.song && netlifySongSha) { files["/" + clean.song] = netlifySongSha; if (songBytes) bodies[netlifySongSha] = songBytes; }
       if (!clean.song) netlifySongSha = "";
+      if (ogBytes) { netlifyOgSha = await sha1(ogBytes); bodies[netlifyOgSha] = ogBytes; }
+      if (hasOg && netlifyOgSha) files["/preview.jpg"] = netlifyOgSha;
       const dr = await netlify(NTOKEN, `/sites/${netlifySite}/deploys`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) });
       if (!dr.ok) return json({ error: "Netlify deploy failed (" + dr.status + ")." }, 502);
       const dep = await dr.json();
       const shaToPath: Record<string, string> = {}; for (const [p, h] of Object.entries(files)) shaToPath[h] = p;
       for (const h of dep.required || []) {
-        const body = bodies[h]; if (!body) return json({ error: "Please add the song again, then publish." }, 400);
-        const ur = await netlify(NTOKEN, `/deploys/${dep.id}/files${shaToPath[h]}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body });
+        const b = bodies[h]; if (!b) return json({ error: "Please add the song again, then publish." }, 400);
+        const ur = await netlify(NTOKEN, `/deploys/${dep.id}/files${shaToPath[h]}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: b });
         if (!ur.ok) return json({ error: "Netlify upload failed (" + ur.status + ")." }, 502);
       }
       for (let i = 0; i < 20; i++) {
@@ -228,6 +243,7 @@ Deno.serve(async (req) => {
       slug, names: `${clean.bride || ""} & ${clean.groom || ""}`, weddingDate: wedding, deleteAfter,
       created: existing?.created || new Date().toISOString(), updated: new Date().toISOString(),
       song: clean.song || "", keyHash, netlifySite, netlifySongSha, url: netlifyUrl || `${BASE}${dir}/`,
+      ogImage: hasOg, netlifyOgSha,
     };
     tree.push({ path: `${dir}/meta.json`, mode: "100644", type: "blob", content: JSON.stringify(meta, null, 2) + "\n" });
   }
@@ -247,8 +263,8 @@ Deno.serve(async (req) => {
     const up = await gh(`/repos/${REPO}/git/refs/heads/${BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: (await nc.json()).sha }) });
     if (up.ok) {
       if (action === "delete") return json({ ok: true, deleted: true });
-      const m = tree.find((t) => t.path.endsWith("meta.json"));
-      const mm = JSON.parse(m.content);
+      const mt = tree.find((t) => t.path.endsWith("meta.json"));
+      const mm = JSON.parse(mt.content);
       return json({ ok: true, url: mm.url, live: !!mm.netlifySite, deleteAfter: mm.deleteAfter, updated: !!existing });
     }
   }
